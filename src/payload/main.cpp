@@ -1,0 +1,191 @@
+// PAYLOAD (Heltec #1): reads Board 1's INA226 + the IMU, sends a telemetry packet every 2 s.
+// Works without Board 1 too (USB power): missing sensors are flagged, not fatal.
+#include <Arduino.h>
+#include <Wire.h>
+#include <SPI.h>
+#include <math.h>
+#include <RadioLib.h>
+#include "telemetry.h"
+#include "ina226.h"
+#include "imu.h"
+
+// ---- Wiring (see README) ----
+// Bus 1 (Wire): Board 1 J3 -> INA226
+#define PIN_I2C_SDA   41   // J3 pin 25 (SDA)
+#define PIN_I2C_SCL   42   // J3 pin 26 (SCL)
+// Bus 2 (Wire1): BNO085 on its own bus, so every jumper is point-to-point
+#define PIN_IMU_SDA   40
+#define PIN_IMU_SCL   39
+#define IMU_I2C_HZ    400000  // drop to 100000 if the BNO085 is flaky
+// Board 1 status lines
+#define PIN_CHG       5    // J3 pin 29 (CHG, low = charging)
+#define PIN_PGOOD     6    // J3 pin 30 (PGOOD, low = USB power good)
+#define PIN_ALERT     7    // J3 pin 28 (ALERT, optional)
+
+#define TX_INTERVAL_MS   2000
+#define IMU_PERIOD_MS    20      // 50 Hz sampling
+#define GUST_ON_G        0.35f   // |accel| this far from 1 g starts a gust
+#define GUST_OFF_G       0.15f   // ...and back inside this ends it
+
+SX1262 radio = new Module(PIN_LORA_NSS, PIN_LORA_DIO1, PIN_LORA_RST, PIN_LORA_BUSY);
+INA226 ina;
+Imu imu;
+
+volatile bool txDone = true;
+#if defined(ESP8266) || defined(ESP32)
+ICACHE_RAM_ATTR
+#endif
+void onTxDone() { txDone = true; }
+
+// IMU window accumulators (reset every packet)
+struct Window {
+  uint32_t n = 0;
+  double sumMag = 0, sumMag2 = 0;
+  double sumA[3] = {0, 0, 0};
+  float peakMag = 0, peakRot = 0;
+  void reset() { *this = Window(); }
+} win;
+bool inGust = false;
+uint16_t gusts = 0;
+uint16_t seq = 0;
+uint32_t lastTx = 0, lastImu = 0;
+
+void scanI2C(TwoWire &w, const char *name) {
+  Serial.printf("[I2C %s] found:", name);
+  int found = 0;
+  for (uint8_t a = 1; a < 127; a++) {
+    w.beginTransmission(a);
+    if (w.endTransmission() == 0) { Serial.printf(" 0x%02X", a); found++; }
+  }
+  Serial.println(found ? "" : " nothing (check SDA/SCL wiring and 3V3/GND)");
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(300);
+  Serial.println("\n=== CubeSat payload ===");
+
+  pinMode(PIN_LED, OUTPUT);
+  pinMode(PIN_VEXT, OUTPUT);
+  digitalWrite(PIN_VEXT, HIGH);  // OLED + Vext off: saves power on the payload
+
+  pinMode(PIN_CHG, INPUT_PULLUP);    // Board 1 already has 10k pull-ups; these are backup
+  pinMode(PIN_PGOOD, INPUT_PULLUP);
+  pinMode(PIN_ALERT, INPUT_PULLUP);
+
+  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, 100000);
+  Wire.setTimeOut(50);
+  Wire1.begin(PIN_IMU_SDA, PIN_IMU_SCL, IMU_I2C_HZ);
+  Wire1.setTimeOut(200);
+  scanI2C(Wire, "Board 1 (expect 0x40)");
+  scanI2C(Wire1, "IMU (expect 0x4A or 0x4B)");
+
+  if (ina.begin(Wire, 0x40)) Serial.println("[INA226] OK at 0x40");
+  else Serial.println("[INA226] not found (fine if Board 1 isn't connected)");
+
+  if (imu.begin(Wire1)) Serial.printf("[IMU] %s at 0x%02X\n", IMU_NAMES[imu.type()], imu.address());
+  else Serial.println("[IMU] not found: check its wiring to GPIO40/39 and the I2C scan above");
+
+  SPI.begin(PIN_LORA_SCK, PIN_LORA_MISO, PIN_LORA_MOSI, PIN_LORA_NSS);
+  int st = radio.begin(LORA_FREQ_MHZ, LORA_BW_KHZ, LORA_SF, LORA_CR, LORA_SYNC_WORD,
+                       LORA_TX_DBM, LORA_PREAMBLE, LORA_TCXO_V, false);
+  if (st != RADIOLIB_ERR_NONE) {
+    Serial.printf("[LoRa] init FAILED, code %d. Halting.\n", st);
+    while (true) { digitalWrite(PIN_LED, !digitalRead(PIN_LED)); delay(100); }  // fast blink = radio error
+  }
+  radio.setDio2AsRfSwitch(true);
+  radio.setCRC(true);
+  radio.setPacketSentAction(onTxDone);
+  Serial.printf("[LoRa] OK: %.1f MHz, SF%d, BW %.0f kHz, %d dBm\n",
+                LORA_FREQ_MHZ, LORA_SF, LORA_BW_KHZ, LORA_TX_DBM);
+}
+
+void sampleImu() {
+  float a[3], g[3];
+  if (!imu.read(a, g)) return;
+  float mag = sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+  float rot = sqrtf(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]);
+  win.n++;
+  win.sumMag += mag;
+  win.sumMag2 += (double)mag * mag;
+  for (int i = 0; i < 3; i++) win.sumA[i] += a[i];
+  if (mag > win.peakMag) win.peakMag = mag;
+  if (rot > win.peakRot) win.peakRot = rot;
+
+  float dev = fabsf(mag - 1.0f);
+  if (!inGust && dev > GUST_ON_G) { inGust = true; gusts++; }
+  else if (inGust && dev < GUST_OFF_G) { inGust = false; }
+}
+
+static int16_t clamp16(float v) { return (int16_t)constrain(lroundf(v), -32768L, 32767L); }
+static uint16_t clampU16(float v) { return (uint16_t)constrain(lroundf(v), 0L, 65535L); }
+
+void sendPacket() {
+  TelemetryPacket p = {};
+  p.magic = TELEM_MAGIC;
+  p.version = TELEM_VERSION;
+  p.seq = seq++;
+  p.uptime_s = millis() / 1000;
+
+  float bus_mV = 0, shunt_uV = 0, cur_mA = 0;
+  if (ina.read(bus_mV, shunt_uV, cur_mA)) {
+    p.flags |= F_INA_OK;
+    p.vcell_mV = clampU16(bus_mV + shunt_uV / 1000.0f);  // cell side of the shunt
+    p.ibat_dmA = clamp16(cur_mA * 10.0f);
+  } else if (!ina.ok()) {
+    ina.begin(Wire, 0x40);  // retry: Board 1 may have been plugged in later
+  }
+
+  if (digitalRead(PIN_CHG) == LOW) p.flags |= F_CHARGING;
+  if (digitalRead(PIN_PGOOD) == LOW) p.flags |= F_PGOOD;
+  if (digitalRead(PIN_ALERT) == LOW) p.flags |= F_ALERT;
+
+  if (imu.type() != IMU_NONE && win.n > 0) {
+    p.flags |= F_IMU_OK;
+    p.imu_type = imu.type();
+    double n = win.n;
+    float pitch, roll;
+    if (!imu.orientation(pitch, roll)) {  // BNO085: fused orientation; others: tilt from averaged gravity
+      double ax = win.sumA[0] / n, ay = win.sumA[1] / n, az = win.sumA[2] / n;
+      pitch = atan2(-ax, sqrt(ay * ay + az * az)) * 180.0 / M_PI;
+      roll = atan2(ay, az) * 180.0 / M_PI;
+    }
+    double mean = win.sumMag / n;
+    double var = win.sumMag2 / n - mean * mean;
+    p.pitch_cdeg = clamp16(pitch * 100.0f);
+    p.roll_cdeg = clamp16(roll * 100.0f);
+    p.turb_mg = clampU16(sqrt(var > 0 ? var : 0) * 1000.0);
+    p.peak_mg = clampU16(win.peakMag * 1000.0f);
+    p.rot_ddps = clampU16(win.peakRot * 10.0f);
+  }
+  p.gusts = gusts;
+  win.reset();
+
+  txDone = false;
+  int st = radio.startTransmit((uint8_t *)&p, sizeof(p));
+  digitalWrite(PIN_LED, HIGH);
+  Serial.printf("[TX] #%u  V=%.3f V  I=%.1f mA  flags=0x%02X  pitch=%.1f roll=%.1f turb=%u mg gusts=%u  %s\n",
+                p.seq, p.vcell_mV / 1000.0f, p.ibat_dmA / 10.0f, p.flags,
+                p.pitch_cdeg / 100.0f, p.roll_cdeg / 100.0f, p.turb_mg, p.gusts,
+                st == RADIOLIB_ERR_NONE ? "ok" : "TX START FAILED");
+  if (st != RADIOLIB_ERR_NONE) txDone = true;
+}
+
+void loop() {
+  uint32_t now = millis();
+
+  if (imu.type() != IMU_NONE && now - lastImu >= IMU_PERIOD_MS) {
+    lastImu = now;
+    sampleImu();
+  }
+
+  if (txDone && digitalRead(PIN_LED) == HIGH) {
+    radio.finishTransmit();
+    digitalWrite(PIN_LED, LOW);
+  }
+
+  if (txDone && now - lastTx >= TX_INTERVAL_MS) {
+    lastTx = now;
+    sendPacket();
+  }
+}

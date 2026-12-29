@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CubeSat Ground Station</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --surface-0: #f5f5f4;
+  --surface-1: #ffffff;
+  --border: #e2e2e0;
+  --grid: #ececea;
+  --axis: #9a9a98;
+  --text-primary: #191919;
+  --text-secondary: #666666;
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --good: #0aac23;
+  --warning: #fbb315;
+  --critical: #dc3c3d;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --surface-0: #111111;
+    --surface-1: #191919;
+    --border: #2c2c2c;
+    --grid: #262626;
+    --axis: #5c5c5c;
+    --text-primary: #efefef;
+    --text-secondary: #9c9c9c;
+    --series-1: #338ced;
+    --series-2: #e76624;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --surface-0: #111111;
+  --surface-1: #191919;
+  --border: #2c2c2c;
+  --grid: #262626;
+  --axis: #5c5c5c;
+  --text-primary: #efefef;
+  --text-secondary: #9c9c9c;
+  --series-1: #338ced;
+  --series-2: #e76624;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.viz-root { background: var(--surface-0); color: var(--text-primary); min-height: 100vh; padding: 16px 20px 32px; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }
+h1 { font-size: 18px; margin: 0 12px 0 0; font-weight: 600; }
+button { font: inherit; padding: 6px 14px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--surface-1); color: var(--text-primary); cursor: pointer; }
+button.primary { background: var(--series-1); border-color: var(--series-1); color: #fff; }
+button:disabled { opacity: .5; cursor: default; }
+.status { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--axis); }
+.dot.good { background: var(--good); } .dot.warn { background: var(--warning); } .dot.bad { background: var(--critical); }
+.spacer { flex: 1; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-bottom: 16px; }
+.tile { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
+.tile .label { font-size: 12px; color: var(--text-secondary); }
+.tile .value { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.tile .unit { font-size: 13px; color: var(--text-secondary); font-weight: 400; margin-left: 2px; }
+.tile .sub { font-size: 12px; color: var(--text-secondary); }
+.charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 12px; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px 8px; position: relative; }
+.card h2 { font-size: 13px; font-weight: 600; margin: 0 0 2px; }
+.card .note { font-size: 12px; color: var(--text-secondary); margin: 0 0 6px; }
+.legend { display: flex; gap: 14px; font-size: 12px; color: var(--text-secondary); margin-bottom: 4px; }
+.legend i { display: inline-block; width: 14px; height: 2px; vertical-align: middle; margin-right: 5px; border-radius: 1px; }
+canvas { width: 100%; height: 180px; display: block; }
+.tip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 6px; padding: 4px 8px; font-size: 12px; white-space: nowrap; display: none;
+  box-shadow: 0 2px 8px rgba(0,0,0,.15); font-variant-numeric: tabular-nums; }
+details { margin-top: 16px; background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
+summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+table { border-collapse: collapse; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; margin-top: 8px; }
+th, td { text-align: right; padding: 3px 8px; border-bottom: 1px solid var(--grid); }
+th { color: var(--text-secondary); font-weight: 500; }
+th:first-child, td:first-child { text-align: left; }
+.log { font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; color: var(--text-secondary); max-height: 160px; overflow: auto; white-space: pre-wrap; margin-top: 8px; }
+.banner { background: var(--surface-1); border: 1px solid var(--border); border-left: 4px solid var(--warning);
+  padding: 8px 12px; border-radius: 8px; margin-bottom: 12px; display: none; }
+</style>
+</head>
+<body>
+<div class="viz-root">
+  <header>
+    <h1>CubeSat Ground Station</h1>
+    <button id="connect" class="primary">Connect ground Heltec</button>
+    <button id="demo">Demo data</button>
+    <button id="csv">Download CSV</button>
+    <span class="status"><span class="dot" id="linkDot"></span><span id="linkText">Not connected</span></span>
+    <span class="spacer"></span>
+    <button id="theme" title="Toggle light/dark">Theme</button>
+  </header>
+
+  <div class="banner" id="banner"></div>
+
+  <section class="tiles" aria-label="Latest telemetry">
+    <div class="tile"><div class="label">Battery voltage</div><div class="value" id="tV">-<span class="unit">V</span></div><div class="sub" id="tVsub">&nbsp;</div></div>
+    <div class="tile"><div class="label">Battery current</div><div class="value" id="tI">-<span class="unit">mA</span></div><div class="sub" id="tIsub">+ = discharging</div></div>
+    <div class="tile"><div class="label">Power</div><div class="value" id="tP">-<span class="unit">mW</span></div><div class="sub" id="tPsub">&nbsp;</div></div>
+    <div class="tile"><div class="label">Signal</div><div class="value" id="tR">-<span class="unit">dBm</span></div><div class="sub" id="tRsub">&nbsp;</div></div>
+    <div class="tile"><div class="label">Turbulence</div><div class="value" id="tT">-<span class="unit">mg</span></div><div class="sub" id="tTsub">&nbsp;</div></div>
+    <div class="tile"><div class="label">Packets</div><div class="value" id="tN">0</div><div class="sub" id="tNsub">&nbsp;</div></div>
+  </section>
+
+  <section class="charts">
+    <div class="card"><h2>Battery voltage (V)</h2><p class="note">Cell voltage from Board 1's INA226. Sags under load and in the cold.</p><canvas id="cV"></canvas><div class="tip"></div></div>
+    <div class="card"><h2>Battery current (mA)</h2><p class="note">Positive = discharging, negative = charging.</p><canvas id="cI"></canvas><div class="tip"></div></div>
+    <div class="card"><h2>Turbulence (mg)</h2><p class="note">Std dev of acceleration over each 2 s window. Not wind speed.</p><canvas id="cT"></canvas><div class="tip"></div></div>
+    <div class="card"><h2>Tilt (deg)</h2><div class="legend"><span><i style="background:var(--series-1)"></i>Pitch</span><span><i style="background:var(--series-2)"></i>Roll</span></div><canvas id="cA"></canvas><div class="tip"></div></div>
+    <div class="card"><h2>Signal strength (dBm)</h2><p class="note">RSSI at the ground station. Falls with distance and altitude.</p><canvas id="cR"></canvas><div class="tip"></div></div>
+  </section>
+
+  <details>
+    <summary>Latest packets (table)</summary>
+    <table><thead><tr><th>Time</th><th>Seq</th><th>V</th><th>mA</th><th>mW</th><th>Pitch</th><th>Roll</th><th>Turb mg</th><th>Peak g</th><th>Gusts</th><th>RSSI</th><th>SNR</th></tr></thead><tbody id="rows"></tbody></table>
+  </details>
+  <details>
+    <summary>Serial log</summary>
+    <div class="log" id="log"></div>
+  </details>
+</div>
+
+<script>
+// ---------- data ----------
+const WINDOW_S = 300;               // charts show the last 5 minutes
+const LINK_TIMEOUT_S = 6;
+const FIELDS = ['ms','seq','uptime_s','vcell_V','ibat_mA','power_mW','flags','imu','pitch_deg','roll_deg',
+                'turb_mg','peak_g','rot_dps','gusts','rssi_dBm','snr_dB','lost','received'];
+const F_CHARGING = 4, F_PGOOD = 8;
+let packets = [];                   // all packets this session (for CSV)
+let lastRxWall = 0;
+
+const css = n => getComputedStyle(document.querySelector('.viz-root')).getPropertyValue(n).trim();
+
+function parseLine(line) {
+  line = line.trim();
+  if (!line) return;
+  if (!line.startsWith('T,')) { appendLog(line); return; }
+  const parts = line.slice(2).split(',');
+  if (parts.length < FIELDS.length) return;
+  const p = { t: Date.now() / 1000 };
+  FIELDS.forEach((f, i) => {
+    const s = parts[i];
+    p[f] = (f === 'imu') ? s : (s === '' ? null : Number(s));
+  });
+  addPacket(p);
+}
+
+function addPacket(p) {
+  packets.push(p);
+  lastRxWall = p.t;
+  updateTiles(p);
+  addRow(p);
+  drawAll();
+}
+
+// ---------- tiles ----------
+const $ = id => document.getElementById(id);
+function setVal(id, v, digits, unit) {
+  $(id).innerHTML = (v == null ? '-' : v.toFixed(digits)) + `<span class="unit">${unit}</span>`;
+}
+function updateTiles(p) {
+  setVal('tV', p.vcell_V, 3, 'V');
+  $('tVsub').textContent = p.vcell_V == null ? 'No INA226 (Board 1 not connected?)' :
+    (p.flags & F_CHARGING ? 'Charging' : (p.flags & F_PGOOD ? 'USB power, not charging' : 'On battery'));
+  setVal('tI', p.ibat_mA, 1, 'mA');
+  setVal('tP', p.power_mW, 0, 'mW');
+  $('tPsub').textContent = p.vcell_V == null ? '' : `Uptime ${Math.floor(p.uptime_s / 60)}m ${p.uptime_s % 60}s`;
+  setVal('tR', p.rssi_dBm, 0, 'dBm');
+  $('tRsub').textContent = `SNR ${p.snr_dB.toFixed(1)} dB`;
+  setVal('tT', p.turb_mg, 0, 'mg');
+  $('tTsub').textContent = p.turb_mg == null ? 'No IMU' :
+    `Gusts ${p.gusts} · peak ${p.peak_g.toFixed(2)} g · ${p.imu}`;
+  $('tN').textContent = p.received;
+  const total = p.received + p.lost;
+  $('tNsub').textContent = `Lost ${p.lost} (${total ? (100 * p.lost / total).toFixed(1) : 0}%)`;
+}
+
+function addRow(p) {
+  const f = (v, d) => v == null ? '-' : v.toFixed(d);
+  const tr = document.createElement('tr');
+  tr.innerHTML = `<td>${new Date(p.t * 1000).toLocaleTimeString()}</td><td>${p.seq}</td><td>${f(p.vcell_V,3)}</td>
+    <td>${f(p.ibat_mA,1)}</td><td>${f(p.power_mW,0)}</td><td>${f(p.pitch_deg,1)}</td><td>${f(p.roll_deg,1)}</td>
+    <td>${f(p.turb_mg,0)}</td><td>${f(p.peak_g,2)}</td><td>${p.gusts ?? '-'}</td><td>${f(p.rssi_dBm,0)}</td><td>${f(p.snr_dB,1)}</td>`;
+  const body = $('rows');
+  body.prepend(tr);
+  while (body.children.length > 30) body.lastChild.remove();
+}
+
+function appendLog(s) {
+  const el = $('log');
+  el.textContent += s + '\n';
+  if (el.textContent.length > 20000) el.textContent = el.textContent.slice(-15000);
+  el.scrollTop = el.scrollHeight;
+}
+
+// ---------- charts ----------
+class LineChart {
+  constructor(canvas, series, opts = {}) {
+    this.c = canvas; this.series = series; this.opts = opts;
+    this.tip = canvas.nextElementSibling;
+    this.hoverX = null;
+    canvas.addEventListener('mousemove', e => { const r = canvas.getBoundingClientRect(); this.hoverX = e.clientX - r.left; this.draw(); });
+    canvas.addEventListener('mouseleave', () => { this.hoverX = null; this.tip.style.display = 'none'; this.draw(); });
+  }
+  draw() {
+    const c = this.c, dpr = window.devicePixelRatio || 1;
+    const W = c.clientWidth, H = c.clientHeight;
+    if (c.width !== W * dpr) { c.width = W * dpr; c.height = H * dpr; }
+    const g = c.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, W, H);
+    const L = 44, R = 12, T = 8, B = 22, pw = W - L - R, ph = H - T - B;
+    const now = Date.now() / 1000, t0 = now - WINDOW_S;
+    const pts = packets.filter(p => p.t >= t0);
+
+    // y range from visible data
+    let lo = Infinity, hi = -Infinity;
+    for (const s of this.series) for (const p of pts) { const v = p[s.key]; if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }
+    if (this.opts.zero) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
+    if (!isFinite(lo)) { lo = 0; hi = 1; }
+    if (hi - lo < (this.opts.minSpan || 1e-6)) { const m = (hi + lo) / 2, s = (this.opts.minSpan || 1) / 2; lo = m - s; hi = m + s; }
+    const step = niceStep((hi - lo) / 4);
+    lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+    const X = t => L + (t - t0) / WINDOW_S * pw;
+    const Y = v => T + (1 - (v - lo) / (hi - lo)) * ph;
+
+    // grid + axes
+    g.font = '11px system-ui, sans-serif';
+    g.fillStyle = css('--text-secondary'); g.strokeStyle = css('--grid'); g.lineWidth = 1;
+    g.textAlign = 'right'; g.textBaseline = 'middle';
+    const dec = Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
+    for (let v = lo; v <= hi + step / 2; v += step) {
+      const y = Math.round(Y(v)) + .5;
+      g.beginPath(); g.moveTo(L, y); g.lineTo(W - R, y); g.stroke();
+      g.fillText(v.toFixed(dec), L - 6, y);
+    }
+    g.textAlign = 'center'; g.textBaseline = 'top';
+    for (let s = 0; s <= WINDOW_S; s += 60) {
+      const x = X(t0 + s);
+      g.textAlign = s === 0 ? 'left' : (s === WINDOW_S ? 'right' : 'center');
+      g.fillText(s === WINDOW_S ? 'now' : `-${(WINDOW_S - s) / 60}m`, x, H - B + 6);
+    }
+    if (this.opts.zero && lo < 0 && hi > 0) {
+      g.strokeStyle = css('--axis'); const y = Math.round(Y(0)) + .5;
+      g.beginPath(); g.moveTo(L, y); g.lineTo(W - R, y); g.stroke();
+    }
+
+    if (!pts.length) {
+      g.fillStyle = css('--text-secondary'); g.textBaseline = 'middle';
+      g.fillText('Waiting for packets', L + pw / 2, T + ph / 2);
+      return;
+    }
+
+    // lines (break at gaps > 3 packet intervals)
+    for (const s of this.series) {
+      g.strokeStyle = css(s.color); g.lineWidth = 2; g.lineJoin = 'round'; g.lineCap = 'round';
+      g.beginPath();
+      let prev = null;
+      for (const p of pts) {
+        const v = p[s.key];
+        if (v == null) { prev = null; continue; }
+        const x = X(p.t), y = Y(v);
+        if (prev && p.t - prev.t < 7) g.lineTo(x, y); else g.moveTo(x, y);
+        prev = p;
+      }
+      g.stroke();
+      // end marker
+      const lastP = [...pts].reverse().find(p => p[s.key] != null);
+      if (lastP) {
+        g.fillStyle = css(s.color); g.strokeStyle = css('--surface-1'); g.lineWidth = 2;
+        g.beginPath(); g.arc(X(lastP.t), Y(lastP[s.key]), 4, 0, Math.PI * 2); g.fill(); g.stroke();
+      }
+    }
+
+    // hover crosshair + tooltip
+    if (this.hoverX != null && this.hoverX >= L && this.hoverX <= W - R) {
+      const tHover = t0 + (this.hoverX - L) / pw * WINDOW_S;
+      let best = null;
+      for (const p of pts) if (!best || Math.abs(p.t - tHover) < Math.abs(best.t - tHover)) best = p;
+      if (best) {
+        const x = Math.round(X(best.t)) + .5;
+        g.strokeStyle = css('--axis'); g.lineWidth = 1;
+        g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + ph); g.stroke();
+        let html = `<div style="color:var(--text-secondary)">${new Date(best.t * 1000).toLocaleTimeString()} · #${best.seq}</div>`;
+        for (const s of this.series) {
+          const v = best[s.key];
+          if (v == null) continue;
+          g.fillStyle = css(s.color); g.strokeStyle = css('--surface-1'); g.lineWidth = 2;
+          g.beginPath(); g.arc(X(best.t), Y(v), 4, 0, Math.PI * 2); g.fill(); g.stroke();
+          html += `<div><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(${s.color});margin-right:5px"></span>${s.name} <b>${v.toFixed(s.digits)}</b> ${s.unit}</div>`;
+        }
+        this.tip.innerHTML = html;
+        this.tip.style.display = 'block';
+        const cardW = this.c.parentElement.clientWidth;
+        const left = Math.min(x + 26, cardW - this.tip.offsetWidth - 8);
+        this.tip.style.left = left + 'px';
+        this.tip.style.top = (this.c.offsetTop + 10) + 'px';
+      }
+    }
+  }
+}
+function niceStep(raw) {
+  const p = Math.pow(10, Math.floor(Math.log10(raw)));
+  const n = raw / p;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
+}
+
+const charts = [
+  new LineChart($('cV'), [{ key: 'vcell_V', name: 'Voltage', unit: 'V', digits: 3, color: '--series-1' }], { minSpan: 0.05 }),
+  new LineChart($('cI'), [{ key: 'ibat_mA', name: 'Current', unit: 'mA', digits: 1, color: '--series-1' }], { zero: true, minSpan: 20 }),
+  new LineChart($('cT'), [{ key: 'turb_mg', name: 'Turbulence', unit: 'mg', digits: 0, color: '--series-1' }], { zero: true, minSpan: 20 }),
+  new LineChart($('cA'), [{ key: 'pitch_deg', name: 'Pitch', unit: '°', digits: 1, color: '--series-1' },
+                          { key: 'roll_deg', name: 'Roll', unit: '°', digits: 1, color: '--series-2' }], { zero: true, minSpan: 10 }),
+  new LineChart($('cR'), [{ key: 'rssi_dBm', name: 'RSSI', unit: 'dBm', digits: 0, color: '--series-1' }], { minSpan: 10 }),
+];
+function drawAll() { charts.forEach(c => c.draw()); }
+window.addEventListener('resize', drawAll);
+
+// ---------- link status ----------
+let connected = false, demoTimer = null;
+setInterval(() => {
+  const age = Date.now() / 1000 - lastRxWall;
+  const dot = $('linkDot'), txt = $('linkText');
+  if (!connected && !demoTimer) { dot.className = 'dot'; txt.textContent = 'Not connected'; }
+  else if (!lastRxWall) { dot.className = 'dot warn'; txt.textContent = demoTimer ? 'Demo data' : 'Connected, waiting for packets'; }
+  else if (age > LINK_TIMEOUT_S) { dot.className = 'dot bad'; txt.textContent = `No packet for ${Math.floor(age)} s`; }
+  else { dot.className = 'dot good'; txt.textContent = (demoTimer ? 'Demo data · ' : 'Live · ') + `last packet ${age.toFixed(0)} s ago`; }
+  drawAll();
+}, 1000);
+
+// ---------- Web Serial ----------
+$('connect').onclick = async () => {
+  if (!('serial' in navigator)) {
+    showBanner('This browser has no Web Serial. Open this file in Chrome or Edge on a desktop.');
+    return;
+  }
+  try {
+    const port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 115200 });
+    stopDemo();
+    connected = true;
+    $('connect').disabled = true;
+    $('connect').textContent = 'Connected';
+    const reader = port.readable.pipeThrough(new TextDecoderStream()).getReader();
+    let buf = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += value;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) { parseLine(buf.slice(0, i)); buf = buf.slice(i + 1); }
+    }
+  } catch (e) {
+    showBanner('Serial error: ' + e.message + '. Close any other serial monitor (PlatformIO, Arduino) and try again.');
+  }
+  connected = false;
+  $('connect').disabled = false;
+  $('connect').textContent = 'Connect ground Heltec';
+};
+function showBanner(msg) { const b = $('banner'); b.textContent = msg; b.style.display = 'block'; }
+
+// ---------- demo mode (fake data to test the page without hardware) ----------
+function stopDemo() { if (demoTimer) { clearInterval(demoTimer); demoTimer = null; $('demo').textContent = 'Demo data'; } }
+$('demo').onclick = () => {
+  if (demoTimer) { stopDemo(); return; }
+  $('demo').textContent = 'Stop demo';
+  let seq = 0, v = 4.05, gusts = 0, lost = 0;
+  demoTimer = setInterval(() => {
+    const k = seq / 20;
+    const tx = Math.random() < 0.3;
+    v -= 0.0004 + (tx ? 0.002 : 0);
+    const turb = Math.max(5, 40 + 60 * Math.sin(k) + 40 * Math.random());
+    if (turb > 120 && Math.random() < 0.5) gusts++;
+    if (Math.random() < 0.03) { lost++; seq++; }
+    const ibat = 95 + 25 * Math.random() + (tx ? 40 : 0);
+    const line = ['T', Date.now() % 1e7, seq, seq * 2, v.toFixed(3), ibat.toFixed(1), (v * ibat).toFixed(1), 0, 'DEMO',
+      (8 * Math.sin(k * 1.3) + 3 * Math.random()).toFixed(2), (12 * Math.sin(k * 0.7) + 3 * Math.random()).toFixed(2),
+      turb.toFixed(0), (1 + turb / 400).toFixed(3), (30 * Math.random()).toFixed(1), gusts,
+      (-60 - 25 * Math.abs(Math.sin(k / 3)) - 3 * Math.random()).toFixed(1), (8 - 6 * Math.random()).toFixed(2),
+      lost, seq + 1 - lost].join(',');
+    seq++;
+    parseLine(line);
+  }, 2000);
+};
+
+// ---------- CSV ----------
+$('csv').onclick = () => {
+  if (!packets.length) { showBanner('No packets yet.'); return; }
+  const head = ['wall_time', ...FIELDS].join(',');
+  const body = packets.map(p => [new Date(p.t * 1000).toISOString(), ...FIELDS.map(f => p[f] ?? '')].join(',')).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([head + '\n' + body], { type: 'text/csv' }));
+  a.download = `cubesat_telemetry_${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.csv`;
+  a.click();
+};
+
+// ---------- theme ----------
+$('theme').onclick = () => {
+  const root = document.documentElement;
+  const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  root.dataset.theme = dark ? 'light' : 'dark';
+  drawAll();
+};
+
+drawAll();
+</script>
+</body>
+</html>
