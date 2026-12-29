@@ -38,9 +38,26 @@ bool Imu::bnoEnableReports() {
   return ok;
 }
 
+void Imu::bnoClose() {
+  if (bnoOpen_) sh2_close();
+  bnoOpen_ = false;
+}
+
+bool Imu::bnoBegin(uint8_t addr) {
+  bnoClose();
+  haveAcc_ = haveQuat_ = false;
+  bno_.clearOpened();
+  bool ok = bno_.begin_I2C(addr, w_);
+  bnoOpen_ = bno_.opened();
+  if (ok && bnoEnableReports()) return true;
+  bnoClose();
+  return false;
+}
+
 bool Imu::bnoRead(float a[3], float gyr[3]) {
   if (bno_.wasReset()) bnoEnableReports();
-  sh2_SensorValue_t ev;
+  sh2_SensorValue_t &ev = bnoEv_;
+  bool fresh = false;
   // Drain everything queued since the last call; keep the newest of each kind.
   for (int i = 0; i < 16 && bno_.getSensorEvent(&ev); i++) {
     switch (ev.sensorId) {
@@ -48,7 +65,7 @@ bool Imu::bnoRead(float a[3], float gyr[3]) {
         bnoAcc_[0] = ev.un.accelerometer.x / 9.80665f;
         bnoAcc_[1] = ev.un.accelerometer.y / 9.80665f;
         bnoAcc_[2] = ev.un.accelerometer.z / 9.80665f;
-        haveAcc_ = true;
+        haveAcc_ = fresh = true;
         break;
       case SH2_GYROSCOPE_CALIBRATED:  // rad/s
         bnoGyr_[0] = ev.un.gyroscope.x * 57.29578f;
@@ -64,7 +81,7 @@ bool Imu::bnoRead(float a[3], float gyr[3]) {
         break;
     }
   }
-  if (!haveAcc_) return false;
+  if (!fresh) return false;  // never pass off an old reading as live
   for (int i = 0; i < 3; i++) { a[i] = bnoAcc_[i]; gyr[i] = bnoGyr_[i]; }
   return true;
 }
@@ -86,7 +103,7 @@ bool Imu::begin(TwoWire &w) {
   // BNO085 / BNO080 first (Tyler's IMU). Address 0x4A (default) or 0x4B.
   for (uint8_t a : {0x4A, 0x4B}) {
     if (!present(a)) continue;
-    if (bno_.begin_I2C(a, w_) && bnoEnableReports()) {
+    if (bnoBegin(a)) {
       type_ = IMU_BNO08X;
       addr_ = a;
       return true;

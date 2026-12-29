@@ -15,6 +15,7 @@ class INA226 {
     delay(2);
     write16(0x00, 0x4527);  // avg 16, VBUS 1.1 ms, VSHUNT 1.1 ms, continuous
     write16(0x05, 2048);    // CAL = 0.00512 / (25e-6 A * 0.1 ohm)
+    delay(50);              // let the first averaged conversion finish
     ok_ = true;
     return true;
   }

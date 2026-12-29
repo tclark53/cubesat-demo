@@ -32,9 +32,9 @@ Radio: 915 MHz, SF9, BW 125 kHz, CR 4/7, sync word 0x12. Transmit power 20 dBm (
 2. Plug in **Heltec #1** → `pio run -e payload -t upload`.
 3. Open the payload's serial monitor (`pio device monitor -e payload`). You should see:
    ```
-   [INA226] not found (fine if Board 1 isn't connected)
-   [IMU] not found ...
    [LoRa] OK: 915.0 MHz, SF9, BW 125 kHz, 20 dBm
+   [INA226] not found (fine if Board 1 isn't connected), will keep trying
+   [IMU] not found ...
    [TX] #0  V=0.000 V ...
    ```
 4. The ground OLED shows `#seq  -40dBm ...` updating every 2 s. ✅ **Radio link works.**
@@ -130,6 +130,10 @@ To reflash the payload later: unplug J3's 3V3 jumper (pin 7) first, then plug in
 - **Gust** = acceleration leaves 1 g ± 0.35 g (ends back inside ± 0.15 g).
 - **Tilt** = BNO085 fused orientation (game rotation vector).
 - **Current sign:** + = battery discharging, − = charging.
+
+## If a sensor fails
+
+The radio runs separately from the sensors, so a loose or stuck I2C wire doesn't stop packets. The affected readings are marked missing, and the payload keeps trying to reconnect that sensor.
 
 ## If you bring a different IMU
 
